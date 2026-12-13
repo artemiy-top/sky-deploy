@@ -1,3 +1,4 @@
+import { rm } from 'node:fs/promises';
 import { CoolifyError } from '@/coolify/index.ts';
 import { TooLargeError } from '@/docker/index.ts';
 import type { DeployDeps, DeployEvent } from './deps.ts';
@@ -8,6 +9,7 @@ import { logTail, LOG_TAIL_LINES } from './log.ts';
 import { withLock } from './locks.ts';
 import { waitDeployment } from './poll.ts';
 import { defaultRuntime } from './runtime.ts';
+import { spoolArchive } from './spool.ts';
 
 export { DeployError } from './error.ts';
 export { logTail as deploymentLogTail } from './log.ts';
@@ -31,20 +33,32 @@ export async function runDeploy(dependencies: DeployDeps): Promise<void> {
 	let stage = 'load';
 	let failed = false;
 	const ping = setInterval(() => emit({ event: 'ping' }), 10_000);
+	let spooled: string | null = null;
 	try {
+		// Тело сливается сразу, до блокировки: иначе параллельные workflow монорепо ждут её
+		// без данных в соединении и попадают под idleTimeout сервера.
+		try {
+			spooled = await spoolArchive(body, config.maxImageBytes);
+		} catch (error) {
+			if (error instanceof TooLargeError) {
+				throw new DeployError(`архив образа больше лимита ${config.maxImageBytes} байт`, 'load', {
+					reason: 'too_large',
+					max_bytes: config.maxImageBytes,
+				});
+			}
+			const reason = error instanceof Error ? error.message : String(error);
+			throw new DeployError(`запрос не дочитан: ${reason}`, 'load');
+		}
+		const archivePath = spooled;
 		// Все workflow одного монорепо присылают архивы с одним временным именем deploy-app:<sha>.
 		const port = await withLock(`image:${plan.sha}`, async () => {
 			let resolved = plan.port ?? null;
 			let summary: string;
 			try {
-				summary = await docker.load(body, config.maxImageBytes);
+				summary = await docker.load(Bun.file(archivePath).stream(), config.maxImageBytes);
 			} catch (error) {
 				const reason = error instanceof Error ? error.message : String(error);
-				throw new DeployError(
-					`Docker не принял архив: ${reason}`,
-					'load',
-					error instanceof TooLargeError ? { reason: 'too_large', max_bytes: config.maxImageBytes } : {},
-				);
+				throw new DeployError(`Docker не принял архив: ${reason}`, 'load');
 			}
 			const loaded = await docker.inspect(`deploy-app:${plan.sha}`);
 			if (loaded === null) {
@@ -195,6 +209,9 @@ export async function runDeploy(dependencies: DeployDeps): Promise<void> {
 	} finally {
 		clearInterval(ping);
 		inFlight.delete(imageRef);
+		if (spooled !== null) {
+			await rm(spooled, { force: true });
+		}
 		log(
 			`${new Date().toISOString()} login=${student.login} key=${plan.key} stage=${failed ? stage : 'ok'} ${((Date.now() - startedAt) / 1000).toFixed(1)}s`,
 		);
