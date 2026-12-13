@@ -1,5 +1,5 @@
 import type { Config } from '@/config/index.ts';
-import type { CoolifyApi } from '@/coolify.ts';
+import type { CoolifyApi } from '@/coolify/index.ts';
 import { DeployError, planDeploy, runDeploy, type DeployEvent, type DeployPlan } from '@/deploy/index.ts';
 import type { Docker } from '@/docker/index.ts';
 import type { JsonValue } from '@/json_value.ts';

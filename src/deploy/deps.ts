@@ -1,5 +1,5 @@
 import type { Config } from '@/config/index.ts';
-import type { CoolifyApi } from '@/coolify.ts';
+import type { CoolifyApi } from '@/coolify/index.ts';
 import type { Docker } from '@/docker/index.ts';
 import type { JsonObject } from '@/json_value.ts';
 import type { Store, Student } from '@/state/index.ts';

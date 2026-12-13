@@ -1,5 +1,5 @@
 import https from 'node:https';
-import { createCoolify, type CoolifyApi, type EnvInput, type StorageInfo } from '@/coolify.ts';
+import { createCoolify, type CoolifyApi, type EnvInput, type StorageInfo } from '@/coolify/index.ts';
 import { randomHex } from '@/naming/index.ts';
 import { deploymentLogTail } from '@/deploy/index.ts';
 import { baseDomain, gateBranch, gateHost, gateRepo, optionalEnv, requiredEnv } from './client.ts';

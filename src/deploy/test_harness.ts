@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadConfig } from '@/config/index.ts';
-import { CoolifyError, type DeploymentInfo } from '@/coolify.ts';
+import { CoolifyError, type DeploymentInfo } from '@/coolify/index.ts';
 import { DockerError, TooLargeError, type Docker } from '@/docker/index.ts';
 import type { JsonObject } from '@/json_value.ts';
 import { hashKey } from '@/naming/index.ts';

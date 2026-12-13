@@ -1,4 +1,4 @@
-import { CoolifyError, describeBody } from '@/coolify.ts';
+import { CoolifyError, describeBody } from '@/coolify/index.ts';
 import { DockerError } from '@/docker/index.ts';
 import type { JsonObject } from '@/json_value.ts';
 import { DeployError } from './error.ts';

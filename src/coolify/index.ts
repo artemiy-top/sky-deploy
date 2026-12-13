@@ -57,6 +57,18 @@ export interface CoolifyApi {
 const REQUEST_TIMEOUT_MS = 60_000;
 const enc = encodeURIComponent;
 
+/** Тело ответа: JSON либо текст (версия, страница ошибки). */
+function parseBody(text: string): JsonValue {
+	if (text === '') {
+		return null;
+	}
+	try {
+		return JSON.parse(text);
+	} catch {
+		return text;
+	}
+}
+
 export function describeBody(body: JsonValue): string {
 	if (typeof body === 'string') {
 		return body.trim() || '(пустой ответ)';
@@ -93,8 +105,7 @@ export function createCoolify(url: string, token: string): CoolifyApi {
 			throw new CoolifyError(0, null, `Coolify ${url} недоступен: ${reason}`);
 		}
 		const text = await response.text();
-		// JSON.parse возвращает any; тело чужое, поэтому читаем его как JsonValue (см. describeBody).
-		const parsed: JsonValue = text === '' ? null : JSON.parse(text);
+		const parsed = parseBody(text);
 		if (!response.ok) {
 			throw new CoolifyError(response.status, parsed);
 		}

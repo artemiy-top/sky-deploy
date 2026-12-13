@@ -1,5 +1,5 @@
 import type { Env } from '@/config/index.ts';
-import { describeBody } from '@/coolify.ts';
+import { describeBody } from '@/coolify/index.ts';
 import type { JsonValue } from '@/json_value.ts';
 import { die } from './output.ts';
 

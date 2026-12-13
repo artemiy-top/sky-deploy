@@ -1,5 +1,5 @@
 import type { Config } from '@/config/index.ts';
-import { CoolifyError } from '@/coolify.ts';
+import { CoolifyError } from '@/coolify/index.ts';
 import { randomHex } from '@/naming/index.ts';
 import type { AppRecord, Store } from '@/state/index.ts';
 import type { DeployCoolify } from './deps.ts';

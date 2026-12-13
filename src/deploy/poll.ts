@@ -1,4 +1,4 @@
-import type { CoolifyApi, DeploymentInfo } from '@/coolify.ts';
+import type { CoolifyApi, DeploymentInfo } from '@/coolify/index.ts';
 import { logTail } from './log.ts';
 import type { DeployRuntime } from './runtime.ts';
 

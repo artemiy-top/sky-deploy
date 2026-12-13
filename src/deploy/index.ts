@@ -1,4 +1,4 @@
-import { CoolifyError } from '@/coolify.ts';
+import { CoolifyError } from '@/coolify/index.ts';
 import { TooLargeError } from '@/docker/index.ts';
 import type { DeployDeps, DeployEvent } from './deps.ts';
 import { ensurePostgres } from './database.ts';

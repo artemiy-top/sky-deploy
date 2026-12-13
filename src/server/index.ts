@@ -1,5 +1,5 @@
 import { ConfigError, loadConfig, type Config, type Env } from '@/config/index.ts';
-import { createCoolify, type CoolifyApi } from '@/coolify.ts';
+import { createCoolify, type CoolifyApi } from '@/coolify/index.ts';
 import { createDocker, type Docker } from '@/docker/index.ts';
 import type { JsonValue } from '@/json_value.ts';
 import { LOGIN_RE, hashKey, newKey } from '@/naming/index.ts';
