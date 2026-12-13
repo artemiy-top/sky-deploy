@@ -111,6 +111,9 @@ function fakeDocker(): FakeDocker {
 		async remove(ref) {
 			images.delete(ref);
 		},
+		async diskUsage() {
+			return { images: 0, containers: 0, volumes: 0, buildCache: 0 };
+		},
 	};
 	return {
 		docker,

@@ -1,3 +1,4 @@
+import { statfs } from 'node:fs/promises';
 import { ConfigError, loadConfig, type Config, type Env } from '@/config/index.ts';
 import { createCoolify, type CoolifyApi } from '@/coolify/index.ts';
 import { createDocker, type Docker } from '@/docker/index.ts';
@@ -134,6 +135,21 @@ export function startServer(options: ServerOptions): RunningServer {
 			}
 			return json(200, store.apps.map((app) => ({ login: app.login, ...appView(app, config) })));
 		}
+		if (path === '/v1/admin/system') {
+			if (method !== 'GET') {
+				return methodNotAllowed(method, 'GET');
+			}
+			const stats = await statfs('/');
+			const blockSize = Number(stats.bsize);
+			const totalBytes = Number(stats.blocks) * blockSize;
+			const freeBytes = Number(stats.bavail) * blockSize;
+			// Без доступа к Docker (тесты) — только файловая система контейнера (overlay на диске сервера).
+			const docker = options.docker === undefined ? null : await options.docker.diskUsage().catch(() => null);
+			return json(200, {
+				disk: { path: '/', total_bytes: totalBytes, free_bytes: freeBytes, used_bytes: totalBytes - freeBytes },
+				docker,
+			});
+		}
 		if (path === '/v1/admin/gate/redeploy') {
 			if (method !== 'POST') {
 				return methodNotAllowed(method, 'POST');
@@ -153,6 +169,8 @@ export function startServer(options: ServerOptions): RunningServer {
 
 	const server = Bun.serve({
 		port: options.port ?? 3000,
+		// Bun по умолчанию режет тело запроса на 128 МиБ (413); архивы бывают больше.
+		maxRequestBodySize: 256 * 1024 * 1024,
 		// Деплой идёт минутами, а uWS считает idle только по входящим данным: ping-и его не сбрасывают
 		// (проверено), и при 60 с соединение рвётся посередине ответа. Время жизни ограничивают
 		// SKY_DEPLOY_TIMEOUT_SEC, SKY_PROBE_TIMEOUT_SEC и таймаут клиента.

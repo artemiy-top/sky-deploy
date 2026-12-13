@@ -33,7 +33,11 @@ export interface Docker {
 	tags(repo: string): Promise<string[]>;
 	/** Ошибки игнорируются: тег может быть уже снят или занят контейнером. */
 	remove(ref: string): Promise<void>;
+	/** Расход места Docker'ом на сервере (GET /system/df), байты. */
+	diskUsage(): Promise<DockerDiskUsage>;
 }
+
+export type DockerDiskUsage = { images: number; containers: number; volumes: number; buildCache: number };
 
 const enc = encodeURIComponent;
 
@@ -176,6 +180,23 @@ export function createDocker(socketPath: string): Docker {
 			} catch {
 				// намеренно игнорируется: чистка старых тегов не должна ронять деплой
 			}
+		},
+
+		async diskUsage() {
+			const usage = await call<{
+				LayersSize?: number;
+				Containers?: Array<{ SizeRw?: number }>;
+				Volumes?: Array<{ UsageData?: { Size?: number } }>;
+				BuildCache?: Array<{ Size?: number }>;
+			}>('GET', '/system/df');
+			const sum = <T>(items: T[] | undefined, size: (item: T) => number) =>
+				(items ?? []).reduce((total, item) => total + (size(item) ?? 0), 0);
+			return {
+				images: usage.LayersSize ?? 0,
+				containers: sum(usage.Containers, (container) => container.SizeRw ?? 0),
+				volumes: sum(usage.Volumes, (volume) => volume.UsageData?.Size ?? 0),
+				buildCache: sum(usage.BuildCache, (entry) => entry.Size ?? 0),
+			};
 		},
 	};
 }

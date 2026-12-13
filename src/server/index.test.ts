@@ -84,6 +84,23 @@ describe('gateway HTTP surface', () => {
 		const wrong = await fetch(`${origin}/v1/admin/students`, { headers: { Authorization: 'Bearer nope' } });
 		expect(wrong.status).toBe(401);
 		expect((await fetch(`${origin}/v1/admin/gate/redeploy`, { method: 'POST' })).status).toBe(401);
+		expect((await fetch(`${origin}/v1/admin/system`)).status).toBe(401);
+	});
+
+	test('system: disk capacity for the admin', async () => {
+		const response = await admin('GET', '/v1/admin/system');
+		expect(response.status).toBe(200);
+		const body: JsonValue = await response.json();
+		expect(body).toMatchObject({ disk: { path: '/' }, docker: null });
+		if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+			throw new Error('expected an object');
+		}
+		const disk = body.disk;
+		if (disk === null || typeof disk !== 'object' || Array.isArray(disk)) {
+			throw new Error('expected a disk object');
+		}
+		expect(Number(disk.total_bytes)).toBeGreaterThan(0);
+		expect(Number(disk.free_bytes)).toBeGreaterThan(0);
 	});
 
 	test('student add: 201 with a one-time key, stored only as a hash', async () => {

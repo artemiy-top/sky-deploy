@@ -93,6 +93,7 @@ export SKY_DEPLOY_ADMIN_TOKEN=<ключ администратора>
 | `bun cli.ts student revoke <login>` | отзывает ключ; приложения не трогает |
 | `bun cli.ts apps` | приложения на сервере |
 | `bun cli.ts redeploy` | пересборка шлюза после правок в репозитории |
+| `curl -H "Authorization: Bearer $SKY_DEPLOY_ADMIN_TOKEN" "$SKY_DEPLOY_URL/v1/admin/system"` | свободное место на диске сервера и расход Docker'ом (образы, контейнеры, тома, кэш сборки) |
 
 Где что живёт:
 
