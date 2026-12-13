@@ -1,0 +1,99 @@
+name: Deploy (sky-deploy)
+
+on:
+  workflow_call:
+    inputs:
+      server:
+        description: Адрес шлюза
+        type: string
+        default: https://deploy.sky-public.ru
+      name:
+        description: Имя приложения (по умолчанию — имя репозитория)
+        type: string
+        default: ''
+      domain:
+        description: Метка домена (по умолчанию — name)
+        type: string
+        default: ''
+      port:
+        description: Порт приложения (0 — взять из EXPOSE)
+        type: number
+        default: 0
+      postgres:
+        description: Создать PostgreSQL и передать DATABASE_URL
+        type: boolean
+        default: false
+      dockerfile:
+        type: string
+        default: Dockerfile
+      context:
+        type: string
+        default: .
+      runner:
+        description: JSON-строка или массив для runs-on
+        type: string
+        default: '"ubuntu-latest"'
+    secrets:
+      deploy-key:
+        required: true
+
+jobs:
+  deploy:
+    runs-on: ${{ fromJSON(inputs.runner) }}
+    concurrency:
+      group: sky-deploy-${{ inputs.name || github.event.repository.name }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.dockerfile }}
+          push: false
+          load: true
+          tags: deploy-app:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Upload and deploy
+        env:
+          DEPLOY_KEY: ${{ secrets.deploy-key }}
+          GH_REPO_FULL: ${{ github.repository }}
+          GH_SHA: ${{ github.sha }}
+          IN_NAME: ${{ inputs.name }}
+          IN_DOMAIN: ${{ inputs.domain }}
+          IN_PORT: ${{ inputs.port }}
+          IN_POSTGRES: ${{ inputs.postgres }}
+          IN_SERVER: ${{ inputs.server }}
+        run: |
+          set -euo pipefail
+          spec=$(jq -cn \
+            --arg sha "$GH_SHA" --arg repo "$GH_REPO_FULL" \
+            --arg name "$IN_NAME" --arg domain "$IN_DOMAIN" \
+            --argjson port "$IN_PORT" --argjson postgres "$IN_POSTGRES" \
+            '{sha:$sha, repo:$repo, name:$name, domain:$domain, port:$port, postgres:$postgres}')
+          out="$RUNNER_TEMP/deploy.ndjson"
+          if docker save "deploy-app:$GH_SHA" | gzip -1 | curl -sS -N \
+               --request POST "$IN_SERVER/v1/deploy" \
+               -H "Authorization: Bearer $DEPLOY_KEY" \
+               -H "X-Deploy-Spec: $spec" \
+               -H "Content-Type: application/gzip" \
+               --data-binary @- | tee "$out"; then
+            result=$(grep '"event":"result"' "$out" | tail -n 1)
+            if [ -z "$result" ]; then
+              echo "::error::Шлюз ответил без результата: $(tail -n 1 "$out")"
+              exit 1
+            fi
+            echo "$result" | jq -r '.logs // empty'
+            echo "$result" | jq -e '.status == "ok"' > /dev/null
+            echo "::notice::Deployed to $(echo "$result" | jq -r .url)"
+          else
+            echo "::error::Запрос деплоя не дошёл до шлюза (код $?)"
+            exit 1
+          fi

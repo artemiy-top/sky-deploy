@@ -1,0 +1,202 @@
+import { CoolifyError } from '@/coolify.ts';
+import { TooLargeError } from '@/docker/index.ts';
+import type { DeployDeps, DeployEvent } from './deps.ts';
+import { ensurePostgres } from './database.ts';
+import { DeployError } from './error.ts';
+import { failure } from './failure.ts';
+import { logTail, LOG_TAIL_LINES } from './log.ts';
+import { withLock } from './locks.ts';
+import { waitDeployment } from './poll.ts';
+import { defaultRuntime } from './runtime.ts';
+
+export { DeployError } from './error.ts';
+export { logTail as deploymentLogTail } from './log.ts';
+export { planDeploy } from './plan.ts';
+export type { DeployPlan, DeploySpec } from './plan.ts';
+export type { DeployCoolify, DeployDeps, DeployEvent } from './deps.ts';
+export type { DeployRuntime } from './runtime.ts';
+
+/** Образы, чей деплой ещё идёт: их теги чистка других деплоев не трогает. */
+const inFlight = new Set<string>();
+
+/**
+ * Конвейер деплоя: образ → приложение → база → деплой → проверка → чистка.
+ * Ошибки уходят событием result failed; исключения наружу не выходят.
+ */
+export async function runDeploy(dependencies: DeployDeps): Promise<void> {
+	const { store, coolify, docker, config, student, plan, body, emit, log } = dependencies;
+	const runtime = dependencies.runtime ?? defaultRuntime;
+	const imageRef = `${plan.image}:${plan.sha}`;
+	const startedAt = Date.now();
+	let stage = 'load';
+	let failed = false;
+	const ping = setInterval(() => emit({ event: 'ping' }), 10_000);
+	try {
+		// Все workflow одного монорепо присылают архивы с одним временным именем deploy-app:<sha>.
+		const port = await withLock(`image:${plan.sha}`, async () => {
+			let resolved = plan.port ?? null;
+			let summary: string;
+			try {
+				summary = await docker.load(body, config.maxImageBytes);
+			} catch (error) {
+				const reason = error instanceof Error ? error.message : String(error);
+				throw new DeployError(
+					`Docker не принял архив: ${reason}`,
+					'load',
+					error instanceof TooLargeError ? { reason: 'too_large', max_bytes: config.maxImageBytes } : {},
+				);
+			}
+			const loaded = await docker.inspect(`deploy-app:${plan.sha}`);
+			if (loaded === null) {
+				throw new DeployError(
+					`В архиве нет образа deploy-app:${plan.sha} (${summary === '' ? 'docker load прошёл' : summary}). Соберите образ с тегом deploy-app:<sha>`,
+					'load',
+				);
+			}
+			if (resolved === null) {
+				const ports = loaded.exposedPorts;
+				if (ports.length === 0) {
+					throw new DeployError('в Dockerfile нет EXPOSE — укажите вход port', 'load');
+				}
+				if (ports.length > 1) {
+					throw new DeployError(`в Dockerfile несколько EXPOSE (${ports.join(', ')}) — укажите вход port`, 'load', { ports });
+				}
+				resolved = ports[0];
+			}
+			await docker.tag(`deploy-app:${plan.sha}`, plan.image, plan.sha);
+			await docker.remove(`deploy-app:${plan.sha}`);
+			emit({ event: 'loaded', image: imageRef, port: resolved });
+			return resolved;
+		});
+		inFlight.add(imageRef);
+
+		await withLock(`app:${plan.key}`, async () => {
+			const record = store.ensureApp(plan.key, { login: student.login, repo: plan.repo, slug: plan.slugName });
+
+			stage = 'coolify';
+			const patch = { docker_registry_image_tag: plan.sha, ports_exposes: String(port), domains: plan.url };
+			let appUuid = record.appUuid ?? null;
+			if (appUuid !== null) {
+				try {
+					await coolify.patchApp(appUuid, patch);
+				} catch (error) {
+					if (!(error instanceof CoolifyError) || error.status !== 404) {
+						throw error;
+					}
+					appUuid = null; // приложение удалено в GUI — создаём заново
+				}
+			}
+			if (appUuid === null) {
+				const created = await coolify.createApp({
+					project_uuid: config.projectUuid,
+					server_uuid: config.serverUuid,
+					environment_name: config.envName,
+					name: plan.image,
+					docker_registry_image_name: plan.image,
+					docker_registry_image_tag: plan.sha,
+					ports_exposes: String(port),
+					domains: plan.url,
+					// Иначе Coolify добавляет healthcheck с curl/wget, которых нет в образах без shell.
+					health_check_enabled: false,
+					// Иначе скан-гейт может не запустить образ, которого нет в реестре.
+					is_image_scan_enabled: false,
+					limits_memory: config.appMemoryLimit,
+					limits_cpus: config.appCpuLimit,
+					instant_deploy: false,
+				});
+				appUuid = created.uuid;
+			}
+			record.appUuid = appUuid;
+			store.save();
+
+			stage = 'database';
+			if (plan.postgres) {
+				await ensurePostgres(coolify, config, store, record, appUuid);
+			}
+
+			stage = 'deploy';
+			emit({ event: 'deploying', domain: plan.domain });
+			const deploymentUuid = await coolify.deploy(appUuid);
+			const deployment = await waitDeployment(runtime, coolify, deploymentUuid, config.deployTimeoutSec);
+			if (deployment.status !== 'finished') {
+				const timedOut = deployment.status === 'timeout';
+				throw new DeployError(
+					timedOut
+						? `Деплой Coolify не закончился за ${config.deployTimeoutSec} с`
+						: `Деплой Coolify завершился со статусом ${deployment.status}`,
+					'deploy',
+					{
+						...(timedOut ? { error: 'timeout' } : {}),
+						deployment: deploymentUuid,
+						deployment_status: deployment.status,
+						logs: deployment.logs,
+					},
+				);
+			}
+
+			stage = 'probe';
+			const warnings: string[] = [];
+			const deadline = runtime.now() + config.probeTimeoutSec * 1000;
+			let lastStatus: number | null = null;
+			for (;;) {
+				lastStatus = await runtime.httpsStatus(`${plan.url}/`);
+				if (lastStatus !== null && lastStatus < 500) {
+					break;
+				}
+				if (runtime.now() >= deadline) {
+					let containerLogs = '';
+					try {
+						containerLogs = (await coolify.logs(appUuid, LOG_TAIL_LINES)).logs ?? '';
+					} catch (error) {
+						containerLogs = `Логи контейнера недоступны: ${error instanceof Error ? error.message : String(error)}`;
+					}
+					throw new DeployError(
+						`Приложение не ответило на https://${plan.domain}/ за ${config.probeTimeoutSec} с (последний статус: ${lastStatus ?? 'нет ответа'})`,
+						'probe',
+						{ http_status: lastStatus, logs: logTail(containerLogs) },
+					);
+				}
+				await runtime.sleep(3_000);
+			}
+			if (!(await runtime.certificateValid(plan.domain))) {
+				warnings.push("Сертификат Let's Encrypt ещё выпускается");
+			}
+
+			stage = 'cleanup';
+			for (const tag of await docker.tags(plan.image)) {
+				if (tag !== imageRef && !inFlight.has(tag)) {
+					await docker.remove(tag);
+				}
+			}
+
+			record.domainLabel = plan.domainLabel;
+			record.port = port;
+			record.lastSha = plan.sha;
+			record.lastDeployedAt = new Date().toISOString();
+			store.save();
+			emit({
+				event: 'result',
+				status: 'ok',
+				url: plan.url,
+				app: appUuid,
+				image: imageRef,
+				postgres: record.db !== undefined,
+				warnings,
+			});
+		});
+	} catch (caught) {
+		failed = true;
+		const error = caught instanceof Error ? caught : new Error(String(caught));
+		const event: DeployEvent = failure(error, stage, plan);
+		emit(event);
+		if (event.stage === 'internal') {
+			console.error(error);
+		}
+	} finally {
+		clearInterval(ping);
+		inFlight.delete(imageRef);
+		log(
+			`${new Date().toISOString()} login=${student.login} key=${plan.key} stage=${failed ? stage : 'ok'} ${((Date.now() - startedAt) / 1000).toFixed(1)}s`,
+		);
+	}
+}

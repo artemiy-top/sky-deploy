@@ -1,0 +1,44 @@
+name: E2E (sky-deploy)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - example: bun
+            postgres: true
+          - example: node
+          - example: csharp
+          - example: rust
+    uses: ./.github/workflows/deploy.yml
+    with:
+      name: sky-demo-${{ matrix.example }}
+      context: examples/${{ matrix.example }}
+      postgres: ${{ matrix.postgres == true }}
+    secrets:
+      deploy-key: ${{ secrets.DEPLOY_KEY }}
+
+  verify:
+    needs: deploy
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { example: bun,    path: /,   expect: "hello from bun" }
+          - { example: bun,    path: /db, expect: "db=ok" }
+          - { example: node,   path: /,   expect: "hello from node" }
+          - { example: csharp, path: /,   expect: "hello from csharp" }
+          - { example: rust,   path: /,   expect: "hello from rust" }
+    steps:
+      - name: Check
+        run: |
+          set -euo pipefail
+          body=$(curl -fsS --retry 5 --retry-delay 3 --retry-all-errors \
+            "https://sky-demo-${{ matrix.example }}.sky-public.ru${{ matrix.path }}")
+          echo "$body"
+          grep -qF "${{ matrix.expect }}" <<< "$body"

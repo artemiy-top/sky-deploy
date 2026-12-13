@@ -1,0 +1,15 @@
+{
+	"name": "sky-deploy",
+	"private": true,
+	"scripts": {
+		"dev": "bun --watch src/server/index.ts",
+		"build": "bun run check",
+		"check": "tsc --noEmit",
+		"test": "bun test",
+		"start": "bun src/server/index.ts"
+	},
+	"devDependencies": {
+		"@types/bun": "^1.4.5",
+		"typescript": "^7.0.2"
+	}
+}
