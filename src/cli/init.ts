@@ -95,7 +95,8 @@ export async function init(): Promise<void> {
 	}
 
 	// 3. Проект и окружение.
-	let projectUuid = (await coolify.projects()).find((project) => project.name === PROJECT_NAME)?.uuid;
+	// Существующий проект «Students» переиспользуется (Coolify хранит имя как ввели).
+	let projectUuid = (await coolify.projects()).find((project) => project.name.toLowerCase() === PROJECT_NAME)?.uuid;
 	if (projectUuid === undefined) {
 		projectUuid = (await coolify.createProject(PROJECT_NAME, 'Приложения студентов (sky-deploy)')).uuid;
 		console.log(`Создан проект ${PROJECT_NAME}`);
