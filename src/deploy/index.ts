@@ -32,6 +32,7 @@ export async function runDeploy(dependencies: DeployDeps): Promise<void> {
 	const startedAt = Date.now();
 	let stage = 'load';
 	let failed = false;
+	let failureDetail = '';
 	const ping = setInterval(() => emit({ event: 'ping' }), 10_000);
 	let spooled: string | null = null;
 	try {
@@ -202,6 +203,7 @@ export async function runDeploy(dependencies: DeployDeps): Promise<void> {
 		failed = true;
 		const error = caught instanceof Error ? caught : new Error(String(caught));
 		const event: DeployEvent = failure(error, stage, plan);
+		failureDetail = typeof event.message === 'string' ? event.message.replace(/\s+/g, ' ').slice(0, 200) : '';
 		emit(event);
 		if (event.stage === 'internal') {
 			console.error(error);
@@ -212,8 +214,9 @@ export async function runDeploy(dependencies: DeployDeps): Promise<void> {
 		if (spooled !== null) {
 			await rm(spooled, { force: true });
 		}
+		const detail = failed && failureDetail !== '' ? ` error=${failureDetail}` : '';
 		log(
-			`${new Date().toISOString()} login=${student.login} key=${plan.key} stage=${failed ? stage : 'ok'} ${((Date.now() - startedAt) / 1000).toFixed(1)}s`,
+			`${new Date().toISOString()} login=${student.login} key=${plan.key} stage=${failed ? stage : 'ok'} ${((Date.now() - startedAt) / 1000).toFixed(1)}s${detail}`,
 		);
 	}
 }

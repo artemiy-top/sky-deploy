@@ -80,21 +80,29 @@ jobs:
             --argjson port "$IN_PORT" --argjson postgres "$IN_POSTGRES" \
             '{sha:$sha, repo:$repo, name:$name, domain:$domain, port:$port, postgres:$postgres}')
           out="$RUNNER_TEMP/deploy.ndjson"
-          if docker save "deploy-app:$GH_SHA" | gzip -1 | curl -sS -N \
-               --request POST "$IN_SERVER/v1/deploy" \
-               -H "Authorization: Bearer $DEPLOY_KEY" \
-               -H "X-Deploy-Spec: $spec" \
-               -H "Content-Type: application/gzip" \
-               --data-binary @- | tee "$out"; then
-            result=$(grep '"event":"result"' "$out" | tail -n 1)
-            if [ -z "$result" ]; then
-              echo "::error::Шлюз ответил без результата: $(tail -n 1 "$out")"
-              exit 1
+          for attempt in 1 2; do
+            if docker save "deploy-app:$GH_SHA" | gzip -1 | curl -sS -N \
+                 --request POST "$IN_SERVER/v1/deploy" \
+                 -H "Authorization: Bearer $DEPLOY_KEY" \
+                 -H "X-Deploy-Spec: $spec" \
+                 -H "Content-Type: application/gzip" \
+                 --data-binary @- | tee "$out"; then
+              break
+            else
+              code=$?
+              if [ "$attempt" -eq 2 ]; then
+                echo "::error::Запрос деплоя не дошёл до шлюза (код $code)"
+                exit 1
+              fi
+              echo "::warning::Соединение оборвалось (код $code), повторяю: тот же коммит, повтор безопасен"
+              sleep 5
             fi
-            echo "$result" | jq -r '.logs // empty'
-            echo "$result" | jq -e '.status == "ok"' > /dev/null
-            echo "::notice::Deployed to $(echo "$result" | jq -r .url)"
-          else
-            echo "::error::Запрос деплоя не дошёл до шлюза (код $?)"
+          done
+          result=$(grep '"event":"result"' "$out" | tail -n 1)
+          if [ -z "$result" ]; then
+            echo "::error::Шлюз ответил без результата: $(tail -n 1 "$out")"
             exit 1
           fi
+          echo "$result" | jq -r '.logs // empty'
+          echo "$result" | jq -e '.status == "ok"' > /dev/null
+          echo "::notice::Deployed to $(echo "$result" | jq -r .url)"
