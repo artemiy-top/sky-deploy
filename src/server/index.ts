@@ -153,7 +153,10 @@ export function startServer(options: ServerOptions): RunningServer {
 
 	const server = Bun.serve({
 		port: options.port ?? 3000,
-		idleTimeout: 60,
+		// Деплой идёт минутами, а uWS считает idle только по входящим данным: ping-и его не сбрасывают
+		// (проверено), и при 60 с соединение рвётся посередине ответа. Время жизни ограничивают
+		// SKY_DEPLOY_TIMEOUT_SEC, SKY_PROBE_TIMEOUT_SEC и таймаут клиента.
+		idleTimeout: 0,
 		fetch: async (request) => {
 			try {
 				return await route(request);
