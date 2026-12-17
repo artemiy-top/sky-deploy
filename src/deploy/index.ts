@@ -86,11 +86,11 @@ export async function runDeploy(dependencies: DeployDeps): Promise<void> {
 		inFlight.add(imageRef);
 
 		await withLock(`app:${plan.key}`, async () => {
-			const record = store.ensureApp(plan.key, { login: student.login, repo: plan.repo, slug: plan.slugName });
+			store.ensureApp(plan.key, { login: student.login, repo: plan.repo, slug: plan.slugName });
 
 			stage = 'coolify';
 			const patch = { docker_registry_image_tag: plan.sha, ports_exposes: String(port), domains: plan.url };
-			let appUuid = record.appUuid ?? null;
+			let appUuid = store.app(plan.key)?.appUuid ?? null;
 			if (appUuid !== null) {
 				try {
 					await coolify.patchApp(appUuid, patch);
@@ -121,8 +121,15 @@ export async function runDeploy(dependencies: DeployDeps): Promise<void> {
 				});
 				appUuid = created.uuid;
 			}
-			record.appUuid = appUuid;
-			store.save();
+			store.updateApp(plan.key, { appUuid });
+			const record = store.app(plan.key) ?? {
+				key: plan.key,
+				login: student.login,
+				repo: plan.repo,
+				slug: plan.slugName,
+				domainLabel: plan.domainLabel,
+				appUuid,
+			};
 
 			stage = 'database';
 			if (plan.postgres) {
@@ -184,18 +191,19 @@ export async function runDeploy(dependencies: DeployDeps): Promise<void> {
 				}
 			}
 
-			record.domainLabel = plan.domainLabel;
-			record.port = port;
-			record.lastSha = plan.sha;
-			record.lastDeployedAt = new Date().toISOString();
-			store.save();
+			store.updateApp(plan.key, {
+				domainLabel: plan.domainLabel,
+				port,
+				lastSha: plan.sha,
+				lastDeployedAt: new Date().toISOString(),
+			});
 			emit({
 				event: 'result',
 				status: 'ok',
 				url: plan.url,
 				app: appUuid,
 				image: imageRef,
-				postgres: record.db !== undefined,
+				postgres: plan.postgres,
 				warnings,
 			});
 		});

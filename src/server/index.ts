@@ -2,6 +2,7 @@ import { statfs } from 'node:fs/promises';
 import { ConfigError, loadConfig, type Config, type Env } from '@/config/index.ts';
 import { createCoolify, type CoolifyApi } from '@/coolify/index.ts';
 import { createDocker, type Docker } from '@/docker/index.ts';
+import { Elysia } from 'elysia';
 import type { JsonValue } from '@/json_value.ts';
 import { LOGIN_RE, hashKey, newKey } from '@/naming/index.ts';
 import { StateError, Store, type Student } from '@/state/index.ts';
@@ -18,12 +19,17 @@ export type ServerOptions = {
 	/** Без них доступны только маршруты, которым не нужны Docker и Coolify. */
 	coolify?: CoolifyApi;
 	docker?: Docker;
+	/** SO_REUSEPORT: несколько воркеров слушают один порт (Linux). */
+	reusePort?: boolean;
 };
 
 const UNAUTHORIZED_STUDENT = 'Нужен действующий ключ студента: Authorization: Bearer DEPLOY_KEY.';
 const UNAUTHORIZED_ADMIN = 'Нужен ключ администратора шлюза (Authorization: Bearer SKY_ADMIN_TOKEN).';
 
-/** Публичная поверхность шлюза: /healthz, /v1/deploy, /v1/apps и admin-маршруты. */
+function pathOf(request: Request): string {
+	return new URL(request.url).pathname.replace(/\/+$/, '') || '/';
+}
+
 export function startServer(options: ServerOptions): RunningServer {
 	const { config, store } = options;
 
@@ -61,16 +67,29 @@ export function startServer(options: ServerOptions): RunningServer {
 		return json(201, { login, name, key });
 	}
 
-	async function route(request: Request): Promise<Response> {
-		const path = new URL(request.url).pathname.replace(/\/+$/, '') || '/';
-		const method = request.method;
+	async function systemInfo(): Promise<Response> {
+		const stats = await statfs('/');
+		const blockSize = Number(stats.bsize);
+		const totalBytes = Number(stats.blocks) * blockSize;
+		const freeBytes = Number(stats.bavail) * blockSize;
+		// Без доступа к Docker (тесты) — только файловая система контейнера (overlay на диске).
+		const docker = options.docker === undefined ? null : await options.docker.diskUsage().catch(() => null);
+		return json(200, {
+			disk: { path: '/', total_bytes: totalBytes, free_bytes: freeBytes, used_bytes: totalBytes - freeBytes },
+			docker,
+		});
+	}
 
-		if (path === '/healthz') {
-			return method === 'GET' || method === 'HEAD' ? json(200, { ok: true }) : methodNotAllowed(method, 'GET');
-		}
-		if (path === '/v1/deploy') {
-			if (method !== 'POST') {
-				return methodNotAllowed(method, 'POST');
+	const app = new Elysia()
+		.all('/healthz', ({ request }) => {
+			const method = request.method;
+			return method === 'GET' || method === 'HEAD'
+				? json(200, { ok: true })
+				: methodNotAllowed(method, 'GET');
+		})
+		.all('/v1/deploy', ({ request }) => {
+			if (request.method !== 'POST') {
+				return methodNotAllowed(request.method, 'POST');
 			}
 			const auth = studentAuth(request);
 			if (auth instanceof Response) {
@@ -83,10 +102,10 @@ export function startServer(options: ServerOptions): RunningServer {
 				docker: options.docker,
 				student: auth,
 			});
-		}
-		if (path === '/v1/apps') {
-			if (method !== 'GET') {
-				return methodNotAllowed(method, 'GET');
+		})
+		.all('/v1/apps', ({ request }) => {
+			if (request.method !== 'GET') {
+				return methodNotAllowed(request.method, 'GET');
 			}
 			const auth = studentAuth(request);
 			if (auth instanceof Response) {
@@ -96,63 +115,51 @@ export function startServer(options: ServerOptions): RunningServer {
 				200,
 				store.apps.filter((app) => app.login === auth.login).map((app) => appView(app, config)),
 			);
-		}
-
-		if (!path.startsWith('/v1/admin/')) {
-			return json(404, { error: 'not_found', message: `Нет маршрута ${path}` });
-		}
-		const admin = adminAuth(request);
-		if (admin instanceof Response) {
-			return admin;
-		}
-
-		if (path === '/v1/admin/students') {
-			if (method === 'GET') {
+		})
+		.all('/v1/admin/students', ({ request }) => {
+			const denied = adminAuth(request);
+			if (denied instanceof Response) {
+				return denied;
+			}
+			if (request.method === 'GET') {
 				return json(
 					200,
 					store.students.map(({ login, name, createdAt, revokedAt }) => ({ login, name, createdAt, revokedAt: revokedAt ?? null })),
 				);
 			}
-			if (method === 'POST') {
+			if (request.method === 'POST') {
 				return addStudent(request);
 			}
-			return methodNotAllowed(method, 'GET', 'POST');
-		}
-		const revoke = /^\/v1\/admin\/students\/([^/]+)$/.exec(path);
-		if (revoke !== null) {
-			if (method !== 'DELETE') {
-				return methodNotAllowed(method, 'DELETE');
+			return methodNotAllowed(request.method, 'GET', 'POST');
+		})
+		.delete('/v1/admin/students/:login', ({ params, request }) => {
+			const denied = adminAuth(request);
+			if (denied instanceof Response) {
+				return denied;
 			}
-			const login = decodeURIComponent(revoke[1]);
+			const login = decodeURIComponent(params.login);
 			const revokedAt = new Date().toISOString();
 			return store.revokeStudent(login, revokedAt)
 				? json(200, { login, revokedAt })
 				: json(404, { error: 'not_found', message: `Студент ${login} не найден` });
-		}
-		if (path === '/v1/admin/apps') {
-			if (method !== 'GET') {
-				return methodNotAllowed(method, 'GET');
+		})
+		.all('/v1/admin/apps', ({ request }) => {
+			const denied = adminAuth(request);
+			if (denied instanceof Response) {
+				return denied;
+			}
+			if (request.method !== 'GET') {
+				return methodNotAllowed(request.method, 'GET');
 			}
 			return json(200, store.apps.map((app) => ({ login: app.login, ...appView(app, config) })));
-		}
-		if (path === '/v1/admin/system') {
-			if (method !== 'GET') {
-				return methodNotAllowed(method, 'GET');
+		})
+		.all('/v1/admin/gate/redeploy', async ({ request }) => {
+			const denied = adminAuth(request);
+			if (denied instanceof Response) {
+				return denied;
 			}
-			const stats = await statfs('/');
-			const blockSize = Number(stats.bsize);
-			const totalBytes = Number(stats.blocks) * blockSize;
-			const freeBytes = Number(stats.bavail) * blockSize;
-			// Без доступа к Docker (тесты) — только файловая система контейнера (overlay на диске сервера).
-			const docker = options.docker === undefined ? null : await options.docker.diskUsage().catch(() => null);
-			return json(200, {
-				disk: { path: '/', total_bytes: totalBytes, free_bytes: freeBytes, used_bytes: totalBytes - freeBytes },
-				docker,
-			});
-		}
-		if (path === '/v1/admin/gate/redeploy') {
-			if (method !== 'POST') {
-				return methodNotAllowed(method, 'POST');
+			if (request.method !== 'POST') {
+				return methodNotAllowed(request.method, 'POST');
 			}
 			if (config.gateAppUuid === undefined || options.coolify === undefined) {
 				return json(500, { error: 'not_configured', message: 'SKY_GATE_APP_UUID не задан — выполните bun cli.ts init' });
@@ -163,9 +170,29 @@ export function startServer(options: ServerOptions): RunningServer {
 			} catch (error) {
 				return json(502, { error: 'coolify', message: error instanceof Error ? error.message : String(error) });
 			}
-		}
-		return json(404, { error: 'not_found', message: `Нет маршрута ${path}` });
-	}
+		})
+		.all('/v1/admin/system', async ({ request }) => {
+			const denied = adminAuth(request);
+			if (denied instanceof Response) {
+				return denied;
+			}
+			if (request.method !== 'GET') {
+				return methodNotAllowed(request.method, 'GET');
+			}
+			return systemInfo();
+		})
+		.all('/v1/admin/*', ({ request }) => {
+			const denied = adminAuth(request);
+			if (denied instanceof Response) {
+				return denied;
+			}
+			return json(404, { error: 'not_found', message: `Нет маршрута ${pathOf(request)}` });
+		})
+		.all('*', ({ request }) => json(404, { error: 'not_found', message: `Нет маршрута ${pathOf(request)}` }))
+		.onError(({ error }) => {
+			console.error(error);
+			return json(500, { error: 'internal', message: error instanceof Error ? error.message : String(error) });
+		});
 
 	const server = Bun.serve({
 		port: options.port ?? 3000,
@@ -175,14 +202,9 @@ export function startServer(options: ServerOptions): RunningServer {
 		// (проверено), и при 60 с соединение рвётся посередине ответа. Время жизни ограничивают
 		// SKY_DEPLOY_TIMEOUT_SEC, SKY_PROBE_TIMEOUT_SEC и таймаут клиента.
 		idleTimeout: 0,
-		fetch: async (request) => {
-			try {
-				return await route(request);
-			} catch (error) {
-				console.error(error);
-				return json(500, { error: 'internal', message: error instanceof Error ? error.message : String(error) });
-			}
-		},
+		// Несколько воркеров делят порт через SO_REUSEPORT (см. main: SKY_WORKERS).
+		reusePort: options.reusePort === true,
+		fetch: (request) => app.handle(request),
 	});
 	return { port: server.port ?? 0, stop: () => server.stop(true) };
 }
@@ -201,14 +223,52 @@ export function main(env: Env = process.env): number {
 		}
 		throw error;
 	}
+
+	const workers = Math.max(1, Number.parseInt(env.SKY_WORKERS ?? '1', 10) || 1);
+	const port = Number(env.PORT ?? 3000) || 3000;
+
+	// Многопроцессный режим: воркеры делят порт через SO_REUSEPORT, ядро балансирует запросы.
+	if (workers > 1 && env.SKY_ROLE !== 'worker') {
+		const script = process.argv[1] ?? 'src/server/index.ts';
+		const children = new Map<number, Bun.Subprocess>();
+		const spawnWorker = (): void => {
+			const child = Bun.spawn(['bun', script], {
+				env: { ...env, SKY_ROLE: 'worker', PORT: String(port) },
+				stdin: 'ignore',
+				stdout: 'inherit',
+				stderr: 'inherit',
+			});
+			children.set(child.pid, child);
+			void child.exited.then((code) => {
+				children.delete(child.pid);
+				console.error(`deploy-gate worker ${child.pid} завершился (${code}) — перезапуск`);
+				spawnWorker();
+			});
+		};
+		for (let index = 0; index < workers; index += 1) {
+			spawnWorker();
+		}
+		const stop = (): void => {
+			for (const child of children.values()) {
+				child.kill();
+			}
+			process.exit(0);
+		};
+		process.on('SIGTERM', stop);
+		process.on('SIGINT', stop);
+		console.error(`deploy-gate: ${workers} воркеров на порту ${port}; состояние: ${config.stateFile}`);
+		return 0;
+	}
+
 	const server = startServer({
-		port: Number(env.PORT ?? 3000) || 3000,
+		port,
 		config,
 		store,
 		coolify: createCoolify(config.coolifyUrl, config.coolifyToken),
 		docker: createDocker(config.dockerSocket),
+		reusePort: workers > 1,
 	});
-	console.log(`sky-deploy слушает порт ${server.port}; состояние: ${config.stateFile}`);
+	console.log(`sky-deploy слушает порт ${server.port}; состояние: ${config.stateFile}; воркеров: ${workers}`);
 	return 0;
 }
 

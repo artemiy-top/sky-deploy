@@ -38,8 +38,7 @@ export async function ensurePostgres(
 			instant_deploy: true,
 		});
 		database = { uuid: created.uuid, password };
-		record.db = database;
-		store.save();
+		store.updateApp(record.key, { db: database });
 	}
 
 	// Формат internal_db_url Coolify; хост — имя контейнера базы в сети coolify.
