@@ -10,6 +10,7 @@ export type DeploySpec = {
 	name?: string;
 	domain?: string;
 	port?: number;
+	/** PostgreSQL создаётся шлюзом для каждого приложения; вход workflow игнорируется. */
 	postgres?: boolean;
 };
 
@@ -93,7 +94,7 @@ export function planDeploy(store: Store, login: string, raw: JsonValue, baseDoma
 		url: `https://${domain}`,
 		image: `${login}/${slugName}`,
 		sha,
-		postgres: raw.postgres === true || raw.postgres === 'true',
+		postgres: true,
 	};
 	if (port !== null) {
 		plan.port = port;

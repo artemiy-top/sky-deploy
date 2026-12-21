@@ -36,7 +36,7 @@ describe('planDeploy', () => {
 			url: 'https://my-app.sky-public.ru',
 			image: 'sample/my-app',
 			sha: SHA,
-			postgres: false,
+			postgres: true,
 		});
 		expect(plan.port).toBeUndefined();
 
@@ -55,6 +55,10 @@ describe('planDeploy', () => {
 			port: 8080,
 			postgres: true,
 		});
+	});
+
+	test('postgres is always enabled even when the workflow sends false', () => {
+		expect(planDeploy(emptyStore(), 'sample', { ...valid, postgres: false }, 'sky-public.ru').postgres).toBe(true);
 	});
 
 	test.each<[string, JsonValue]>([

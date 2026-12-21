@@ -84,6 +84,7 @@ describe('gateway HTTP surface', () => {
 		const wrong = await fetch(`${origin}/v1/admin/students`, { headers: { Authorization: 'Bearer nope' } });
 		expect(wrong.status).toBe(401);
 		expect((await fetch(`${origin}/v1/admin/gate/redeploy`, { method: 'POST' })).status).toBe(401);
+		expect((await fetch(`${origin}/v1/admin/apps/ensure-postgres`, { method: 'POST' })).status).toBe(401);
 		expect((await fetch(`${origin}/v1/admin/system`)).status).toBe(401);
 	});
 
@@ -232,6 +233,11 @@ describe('gateway HTTP surface', () => {
 				lastDeployedAt: null,
 			},
 		]);
+
+		const wrongMethod = await admin('GET', '/v1/admin/apps/ensure-postgres');
+		expect(wrongMethod.status).toBe(405);
+		expect(wrongMethod.headers.get('allow')).toBe('POST');
+		expect(await (await admin('POST', '/v1/admin/apps/ensure-postgres')).json()).toMatchObject({ error: 'unavailable' });
 
 		const gate = await admin('POST', '/v1/admin/gate/redeploy');
 		expect(gate.status).toBe(500);

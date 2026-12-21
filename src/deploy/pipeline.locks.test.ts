@@ -41,7 +41,7 @@ describe('runDeploy locks', () => {
 			const [left, right] = await Promise.all([one, two]);
 			expect(secondLoadSawFirstDone).toEqual([false, true]);
 			expect(result(left)).toMatchObject({ status: 'ok', app: 'uuid-1' });
-			expect(result(right)).toMatchObject({ status: 'ok', app: 'uuid-2' });
+			expect(result(right)).toMatchObject({ status: 'ok', app: 'uuid-3' });
 		} finally {
 			gate.resolve(); // упавший expect не должен оставлять блокировку занятой для следующих тестов
 		}
@@ -67,13 +67,13 @@ describe('runDeploy locks', () => {
 			h.docker.setArchive({ ref: 'deploy-app:2222222', ports: [3000] });
 			const two = h.run({ sha: '2222222' });
 			await flush();
-			expect(h.coolify.calls).toEqual(['createApp', 'deploy']);
+			expect(h.coolify.calls).toEqual(['createApp', 'createPostgres', 'createEnv', 'deploy']);
 
 			gate.resolve();
 			const [left, right] = await Promise.all([one, two]);
 			expect(result(left)).toMatchObject({ status: 'ok', image: `${IMAGE}:1111111` });
 			expect(result(right)).toMatchObject({ status: 'ok', image: `${IMAGE}:2222222` });
-			expect(h.coolify.calls).toEqual(['createApp', 'deploy', 'patchApp', 'deploy']);
+			expect(h.coolify.calls).toEqual(['createApp', 'createPostgres', 'createEnv', 'deploy', 'patchApp', 'deploy']);
 		} finally {
 			gate.resolve();
 		}

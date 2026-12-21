@@ -3,6 +3,7 @@ import { ConfigError, loadConfig, type Config, type Env } from '@/config/index.t
 import { createCoolify, type CoolifyApi } from '@/coolify/index.ts';
 import { createDocker, type Docker } from '@/docker/index.ts';
 import { syncPostgresRoutes } from '@/deploy/pg_routes.ts';
+import { ensureAllPostgres } from '@/deploy/database.ts';
 import { Elysia } from 'elysia';
 import type { JsonValue } from '@/json_value.ts';
 import { LOGIN_RE, hashKey, newKey } from '@/naming/index.ts';
@@ -153,6 +154,23 @@ export function startServer(options: ServerOptions): RunningServer {
 				return methodNotAllowed(request.method, 'GET');
 			}
 			return json(200, store.apps.map((app) => ({ login: app.login, ...appView(app, config) })));
+		})
+		.all('/v1/admin/apps/ensure-postgres', async ({ request }) => {
+			const denied = adminAuth(request);
+			if (denied instanceof Response) {
+				return denied;
+			}
+			if (request.method !== 'POST') {
+				return methodNotAllowed(request.method, 'POST');
+			}
+			if (options.coolify === undefined || options.docker === undefined) {
+				return json(503, { error: 'unavailable', message: 'Шлюз запущен без доступа к Docker и Coolify' });
+			}
+			try {
+				return json(200, await ensureAllPostgres(options.coolify, config, store, options.docker));
+			} catch (error) {
+				return json(502, { error: 'coolify', message: error instanceof Error ? error.message : String(error) });
+			}
 		})
 		.all('/v1/admin/gate/redeploy', async ({ request }) => {
 			const denied = adminAuth(request);

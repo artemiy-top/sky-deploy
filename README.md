@@ -46,7 +46,7 @@ jobs:
 | `name` | имя репозитория | имя приложения; домен — `<name>.sky-public.ru` |
 | `domain` | = `name` | метка домена, если нужна другая |
 | `port` | из `EXPOSE` | порт приложения; обязателен, если `EXPOSE` нет или их несколько |
-| `postgres` | `false` | создать PostgreSQL и передать `DATABASE_URL` |
+| `postgres` | игнорируется | оставлен для совместимости: шлюз всегда создаёт PostgreSQL и передаёт `DATABASE_URL` |
 | `dockerfile` | `Dockerfile` | путь к Dockerfile |
 | `context` | `.` | контекст сборки |
 | `runner` | `"ubuntu-latest"` | JSON-строка или массив для `runs-on` (self-hosted) |
@@ -56,7 +56,14 @@ jobs:
 
 ### PostgreSQL
 
-Вход `postgres: true` создаёт базу PostgreSQL и переменную `DATABASE_URL` (`postgres://app:<пароль>@<uuid>:5432/app`) в приложении. Пример проверки — [`examples/bun`](examples/bun): `GET /db` отвечает `db=ok`.
+Шлюз **всегда** создаёт PostgreSQL для каждого приложения при деплое и передаёт `DATABASE_URL` (`postgres://app:<пароль>@<uuid>:5432/app`) в приложение. Вход `postgres` в workflow не нужен и игнорируется. Пример проверки — [`examples/bun`](examples/bun): `GET /db` отвечает `db=ok`.
+
+Уже задеплоенные приложения без базы создаются/чинятся разово (идемпотентно; каждому затронутому приложению ставится redeploy, чтобы контейнер получил `DATABASE_URL`):
+
+```bash
+curl -fsS -X POST -H "Authorization: Bearer $SKY_DEPLOY_ADMIN_TOKEN" \
+  "$SKY_DEPLOY_URL/v1/admin/apps/ensure-postgres"
+```
 
 ### Частые ошибки
 

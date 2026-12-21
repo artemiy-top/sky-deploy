@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { APP_URL, archive, cleanupDirs, harness, IMAGE, KEY, result, SHA, type ArchiveContents, type Harness } from './test_harness.ts';
+import { ensureAllPostgres } from './database.ts';
 
 afterEach(cleanupDirs);
 
@@ -29,14 +30,21 @@ describe('runDeploy', () => {
 			limits_cpus: '1',
 			instant_deploy: false,
 		});
-		expect(h.coolify.calls).toEqual(['createApp', 'deploy']);
+		expect(h.coolify.calls).toEqual(['createApp', 'createPostgres', 'createEnv', 'deploy']);
+		const record = h.store.app(KEY);
+		const password = record?.db?.password;
+		if (password === undefined) {
+			throw new Error('db record expected after the first deploy');
+		}
+		expect(password).toMatch(/^[0-9a-f]{32}$/);
+		expect(h.coolify.envs.get('uuid-1')?.get('DATABASE_URL')).toBe(`postgres://app:${password}@uuid-2:5432/app`);
 		expect(result(events)).toEqual({
 			event: 'result',
 			status: 'ok',
 			url: APP_URL,
 			app: 'uuid-1',
 			image: `${IMAGE}:${SHA}`,
-			postgres: false,
+			postgres: true,
 			warnings: [],
 		});
 		expect(h.store.app(KEY)).toEqual({
@@ -47,6 +55,7 @@ describe('runDeploy', () => {
 			domainLabel: 'demo',
 			appUuid: 'uuid-1',
 			port: 3000,
+			db: { uuid: 'uuid-2', password },
 			lastSha: SHA,
 			lastDeployedAt: expect.any(String),
 		});
@@ -105,10 +114,30 @@ describe('runDeploy', () => {
 		expect(h.coolify.envs.get('uuid-1')?.get('DATABASE_URL')).toBe(`postgres://app:${password}@uuid-3:5432/app`);
 		expect(h.coolify.calls.filter((call) => ['createPostgres', 'createEnv', 'patchEnv'].includes(call))).toHaveLength(4);
 
-		// postgres: false при существующей базе ничего не делает
+		// повторный деплой с существующей базой не создаёт новых баз и env
 		h.coolify.calls.length = 0;
 		await h.run();
 		expect(h.coolify.calls).toEqual(['patchApp', 'deploy']);
+	});
+
+	test('ensureAllPostgres: backfills an existing app without a database and queues its redeploy', async () => {
+		const local = harness();
+		local.store.ensureApp(KEY, { login: 'sample', repo: 'artemiy-top/demo', slug: 'demo' });
+		local.store.updateApp(KEY, { appUuid: 'uuid-1', domainLabel: 'demo', port: 3000 });
+		local.coolify.envs.set('uuid-1', new Map());
+
+		const first = await ensureAllPostgres(local.coolify.coolify, local.config, local.store, local.docker.docker);
+		expect(first).toEqual({
+			ensured: [KEY],
+			deployed: [{ app: KEY, deployment: 'dep-uuid-1' }],
+			errors: [],
+		});
+		expect(local.coolify.calls).toEqual(['createPostgres', 'createEnv', 'deploy']);
+		expect(local.store.app(KEY)?.db).toEqual({ uuid: 'uuid-1', password: expect.stringMatching(/^[0-9a-f]{32}$/) });
+
+		const second = await ensureAllPostgres(local.coolify.coolify, local.config, local.store, local.docker.docker);
+		expect(second).toEqual({ ensured: [], deployed: [], errors: [] });
+		expect(local.coolify.calls).toEqual(['createPostgres', 'createEnv', 'deploy']);
 	});
 
 	test.each<[string, ArchiveContents, string]>([
@@ -167,9 +196,9 @@ describe('runDeploy', () => {
 		h.coolify.calls.length = 0;
 
 		const events = await h.run();
-		expect(h.coolify.calls).toEqual(['patchApp', 'createApp', 'deploy']);
-		expect(result(events)).toMatchObject({ status: 'ok', app: 'uuid-2' });
-		expect(h.store.app(KEY)?.appUuid).toBe('uuid-2');
+		expect(h.coolify.calls).toEqual(['patchApp', 'createApp', 'createEnv', 'deploy']);
+		expect(result(events)).toMatchObject({ status: 'ok', app: 'uuid-3' });
+		expect(h.store.app(KEY)?.appUuid).toBe('uuid-3');
 	});
 
 	test('app that never answers fails at stage probe with container logs', async () => {

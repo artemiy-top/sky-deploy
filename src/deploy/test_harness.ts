@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadConfig } from '@/config/index.ts';
+import { loadConfig, type Config } from '@/config/index.ts';
 import { CoolifyError, type DeploymentInfo } from '@/coolify/index.ts';
 import { DockerError, TooLargeError, type Docker } from '@/docker/index.ts';
 import type { JsonObject } from '@/json_value.ts';
@@ -54,6 +54,7 @@ export interface FakeCoolify {
 
 export interface Harness {
 	dir: string;
+	config: Config;
 	run(spec?: Partial<DeploySpec>, body?: ReadableStream<Uint8Array>): Promise<DeployEvent[]>;
 	docker: FakeDocker;
 	coolify: FakeCoolify;
@@ -243,6 +244,7 @@ export function harness(): Harness {
 
 	return {
 		dir,
+		config,
 		run,
 		docker,
 		coolify,

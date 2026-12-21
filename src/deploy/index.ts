@@ -133,11 +133,10 @@ export async function runDeploy(dependencies: DeployDeps): Promise<void> {
 			};
 
 			stage = 'database';
-			if (plan.postgres) {
-				await ensurePostgres(coolify, config, store, record, appUuid);
-				// Новая база — обновляем TCP-роутеры Traefik, чтобы она была доступна снаружи.
-				await syncPostgresRoutes(store, config, docker);
-			}
+			// PostgreSQL и DATABASE_URL создаются всегда, вход workflow postgres игнорируется.
+			await ensurePostgres(coolify, config, store, record, appUuid);
+			// Новая база — обновляем TCP-роутеры Traefik, чтобы она была доступна снаружи.
+			await syncPostgresRoutes(store, config, docker);
 
 			stage = 'deploy';
 			emit({ event: 'deploying', domain: plan.domain });
