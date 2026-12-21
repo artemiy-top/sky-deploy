@@ -120,3 +120,15 @@ bun run dev     # сервер на localhost с SKY_* из окружения
 ## Масштабирование шлюза
 
 `SKY_WORKERS=N` (N ≥ 2) запускает шлюз в многопроцессном режиме: воркеры делят порт через SO_REUSEPORT, ядро балансирует запросы. Состояние — общий файл `/data/state.json`: каждый воркер перечитывает его при изменении, записи мержатся по ключам. Блокировки деплоя (`locks.sqlite` рядом с состоянием) работают между воркерами. По умолчанию — 1 воркер.
+
+## Доступ к PostgreSQL снаружи
+
+Каждая база, созданная шлюзом, доступна по домену приложения на порту `SKY_PG_PUBLIC_PORT` (5454):
+
+```
+Host=mudrakov.sky-public.ru; Port=5454; Database=app; Username=app; Password=<из /v1/apps>; SSL Mode=VerifyFull
+```
+
+Как устроено: шлюз пишет dynamic-конфиг Traefik (`SKY_PG_ROUTES_FILE`, по умолчанию `/data/coolify/proxy/dynamic/pg-routes.yml`) с TCP-роутером на каждую базу — `HostSNI(<slug>.<baseDomain>)` на entrypoint `postgres`, TLS терминирует Traefik (сертификат уже есть у сайта; ALPN-опция `postgresql` — для libpq/Npgsql), дальше чистый TCP в контейнер Postgres. Entrypoint `postgres` (`:5454`) добавляется в compose прокси Coolify.
+
+Креды отдаются в `GET /v1/apps` (по ключу студента) и `GET /v1/admin/apps`: поле `database` — `host`, `port`, `user`, `password`, `database`, `sslmode`, готовый `url`. Для `psql`: `postgres://app:<pass>@mudrakov.sky-public.ru:5454/app?sslmode=verify-full&sslrootcert=system`.
