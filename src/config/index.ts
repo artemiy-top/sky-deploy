@@ -14,6 +14,10 @@ export type Config = {
 	appCpuLimit: string;
 	dbMemoryLimit: string;
 	postgresImage: string;
+	/** Файл dynamic-конфига Traefik с TCP-роутерами Postgres (каталог /data/coolify/proxy/dynamic на хосте). */
+	pgRoutesFile: string;
+	/** Публичный порт entrypoint Traefik, на котором доступны базы (TLS, SNI = домен приложения). */
+	pgPublicPort: number;
 	maxImageBytes: number;
 	deployTimeoutSec: number;
 	probeTimeoutSec: number;
@@ -73,6 +77,8 @@ export function loadConfig(env: Env): Config {
 		appCpuLimit: text('SKY_APP_CPU_LIMIT', '1'),
 		dbMemoryLimit: text('SKY_DB_MEMORY_LIMIT', '512m'),
 		postgresImage: text('SKY_POSTGRES_IMAGE', 'postgres:18-alpine'),
+		pgRoutesFile: text('SKY_PG_ROUTES_FILE', '/data/coolify/proxy/dynamic/pg-routes.yml'),
+		pgPublicPort: integer('SKY_PG_PUBLIC_PORT', 5454),
 		maxImageBytes: integer('SKY_MAX_IMAGE_BYTES', 2147483648),
 		deployTimeoutSec: integer('SKY_DEPLOY_TIMEOUT_SEC', 600),
 		probeTimeoutSec: integer('SKY_PROBE_TIMEOUT_SEC', 120),

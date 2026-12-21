@@ -3,6 +3,7 @@ import { CoolifyError } from '@/coolify/index.ts';
 import { TooLargeError } from '@/docker/index.ts';
 import type { DeployDeps, DeployEvent } from './deps.ts';
 import { ensurePostgres } from './database.ts';
+import { syncPostgresRoutes } from './pg_routes.ts';
 import { DeployError } from './error.ts';
 import { failure } from './failure.ts';
 import { logTail, LOG_TAIL_LINES } from './log.ts';
@@ -134,6 +135,8 @@ export async function runDeploy(dependencies: DeployDeps): Promise<void> {
 			stage = 'database';
 			if (plan.postgres) {
 				await ensurePostgres(coolify, config, store, record, appUuid);
+				// Новая база — обновляем TCP-роутеры Traefik, чтобы она была доступна снаружи.
+				await syncPostgresRoutes(store, config, docker);
 			}
 
 			stage = 'deploy';

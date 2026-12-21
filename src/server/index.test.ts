@@ -228,6 +228,7 @@ describe('gateway HTTP surface', () => {
 				image: null,
 				port: null,
 				postgres: false,
+				database: null,
 				lastDeployedAt: null,
 			},
 		]);

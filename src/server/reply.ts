@@ -27,13 +27,25 @@ export function sameSecret(given: string | null, expected: string): boolean {
 
 /** Представление приложения в admin/student API. */
 export function appView(record: AppRecord, config: Config): JsonObject {
+	const host = `${record.domainLabel}.${config.baseDomain}`;
+	// База доступна снаружи через Traefik (entrypoint postgres, TLS по SNI = домен приложения).
+	const database = record.db === undefined ? null : {
+		host,
+		port: config.pgPublicPort,
+		user: 'app',
+		password: record.db.password,
+		database: 'app',
+		sslmode: 'verify-full',
+		url: `postgres://app:${record.db.password}@${host}:${config.pgPublicPort}/app?sslmode=verify-full`,
+	};
 	return {
 		repo: record.repo,
 		name: record.slug,
-		domain: `${record.domainLabel}.${config.baseDomain}`,
+		domain: host,
 		image: record.lastSha !== undefined ? `${record.login}/${record.slug}:${record.lastSha}` : null,
 		port: record.port ?? null,
 		postgres: record.db !== undefined,
+		database,
 		lastDeployedAt: record.lastDeployedAt ?? null,
 	};
 }

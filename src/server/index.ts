@@ -2,6 +2,7 @@ import { statfs } from 'node:fs/promises';
 import { ConfigError, loadConfig, type Config, type Env } from '@/config/index.ts';
 import { createCoolify, type CoolifyApi } from '@/coolify/index.ts';
 import { createDocker, type Docker } from '@/docker/index.ts';
+import { syncPostgresRoutes } from '@/deploy/pg_routes.ts';
 import { Elysia } from 'elysia';
 import type { JsonValue } from '@/json_value.ts';
 import { LOGIN_RE, hashKey, newKey } from '@/naming/index.ts';
@@ -260,13 +261,18 @@ export function main(env: Env = process.env): number {
 		return 0;
 	}
 
+	const docker = createDocker(config.dockerSocket);
 	const server = startServer({
 		port,
 		config,
 		store,
 		coolify: createCoolify(config.coolifyUrl, config.coolifyToken),
-		docker: createDocker(config.dockerSocket),
+		docker,
 		reusePort: workers > 1,
+	});
+	// При старте приводим TCP-роутеры Traefik в соответствие со списком баз (в т.ч. созданных раньше).
+	void syncPostgresRoutes(store, config, docker).catch((error: Error) => {
+		console.error(`pg routes: ${error.message}`);
 	});
 	console.log(`sky-deploy слушает порт ${server.port}; состояние: ${config.stateFile}; воркеров: ${workers}`);
 	return 0;

@@ -111,6 +111,9 @@ function fakeDocker(): FakeDocker {
 		async remove(ref) {
 			images.delete(ref);
 		},
+		async writeHostFile() {
+			// тесты не пишут на хост: достаточно, что вызов проходит без ошибки
+		},
 		async diskUsage() {
 			return { images: 0, containers: 0, volumes: 0, buildCache: 0 };
 		},

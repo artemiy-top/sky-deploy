@@ -33,9 +33,25 @@ export interface Docker {
 	tags(repo: string): Promise<string[]>;
 	/** Ошибки игнорируются: тег может быть уже снят или занят контейнером. */
 	remove(ref: string): Promise<void>;
+	/**
+	 * Пишет файл на хост через одноразовый контейнер с bind-mount каталога: содержимое передаётся
+	 * в base64 через env и атомарно переносится в целевой файл (tmp + mv).
+	 */
+	writeHostFile(options: HostFileOptions): Promise<void>;
 	/** Расход места Docker'ом на сервере (GET /system/df), байты. */
 	diskUsage(): Promise<DockerDiskUsage>;
 }
+
+export type HostFileOptions = {
+	image: string;
+	/** Каталог на хосте, который будет смонтирован в контейнер как /out. */
+	directory: string;
+	/** Имя файла внутри directory. */
+	file: string;
+	content: string;
+	/** Имя одноразового контейнера. */
+	name: string;
+};
 
 export type DockerDiskUsage = { images: number; containers: number; volumes: number; buildCache: number };
 
@@ -57,9 +73,12 @@ function lastLine(text: string): { status: string | null; stream: string | null;
 }
 
 export function createDocker(socketPath: string): Docker {
-	function request(method: string, path: string): Promise<{ status: number; text: string }> {
+	function request(method: string, path: string, body?: string): Promise<{ status: number; text: string }> {
 		const { promise, resolve, reject } = Promise.withResolvers<{ status: number; text: string }>();
-		const request = http.request({ socketPath, method, path }, (response) => {
+		const headers = body === undefined
+			? undefined
+			: { 'Content-Type': 'application/json', 'Content-Length': String(Buffer.byteLength(body)) };
+		const request = http.request({ socketPath, method, path, headers }, (response) => {
 			let text = '';
 			response.setEncoding('utf8');
 			response.on('data', (chunk: string) => {
@@ -69,6 +88,9 @@ export function createDocker(socketPath: string): Docker {
 			response.on('end', () => resolve({ status: response.statusCode ?? 0, text }));
 		});
 		request.on('error', reject);
+		if (body !== undefined) {
+			request.write(body);
+		}
 		request.end();
 		return promise;
 	}
@@ -172,6 +194,45 @@ export function createDocker(socketPath: string): Docker {
 			const images = await call<Array<{ RepoTags?: string[] | null }>>('GET', `/images/json?filters=${filters}`);
 			// Фильтр Docker ищет по шаблону; префикс гарантирует, что чужой тег не будет удалён.
 			return images.flatMap((image) => image.RepoTags ?? []).filter((ref) => ref.startsWith(`${repo}:`));
+		},
+
+		async writeHostFile({ image, directory, file, content, name }) {
+			const encoded = Buffer.from(content, 'utf8').toString('base64');
+			const script = `echo "$DATA" | base64 -d > "/out/.${file}.tmp" && mv "/out/.${file}.tmp" "/out/${file}"`;
+			const body = JSON.stringify({
+				Image: image,
+				Cmd: ['sh', '-c', script],
+				Env: [`DATA=${encoded}`],
+				HostConfig: { Binds: [`${directory}:/out`], NetworkMode: 'none' },
+			});
+			const createPath = `/containers/create?name=${enc(name)}`;
+			let created = await request('POST', createPath, body);
+			if (created.status === 404) {
+				// Образа нет на сервере — тянем тот же postgres:*, которым пользуемся для БД.
+				const separator = image.lastIndexOf(':');
+				const fromImage = separator === -1 ? image : image.slice(0, separator);
+				const tag = separator === -1 ? 'latest' : image.slice(separator + 1);
+				await call('POST', `/images/create?fromImage=${enc(fromImage)}&tag=${enc(tag)}`);
+				created = await request('POST', createPath, body);
+			}
+			if (created.status === 409) {
+				// Имя занято прошлым одноразовым контейнером — убираем и создаём заново.
+				await call('DELETE', `/containers/${enc(name)}?force=1`);
+				created = await request('POST', createPath, body);
+			}
+			if (created.status < 200 || created.status >= 300) {
+				throw new DockerError(created.status, created.text);
+			}
+			const id = field(JSON.parse(created.text) as JsonValue, 'Id') ?? '';
+			try {
+				await call('POST', `/containers/${enc(id)}/start`);
+				const waited = await call<{ StatusCode?: number }>('POST', `/containers/${enc(id)}/wait`);
+				if ((waited.StatusCode ?? 1) !== 0) {
+					throw new DockerError(waited.StatusCode ?? 1, `запись ${file}: контейнер завершился с кодом ${waited.StatusCode ?? 1}`);
+				}
+			} finally {
+				await call('DELETE', `/containers/${enc(id)}?force=1`).catch(() => undefined);
+			}
 		},
 
 		async remove(ref) {
