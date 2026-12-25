@@ -212,6 +212,29 @@ export class Store {
 		return true;
 	}
 
+	/**
+	 * Переводит приложение на другого студента (например, после выдачи личного ключа
+	 * приложению, ранее задеплоенному общим ключом practice). false - нет приложения
+	 * или целевой ключ уже занят.
+	 */
+	transferApp(login: string, repo: string, slug: string, toLogin: string): boolean {
+		this.refresh();
+		const fromKey = `${login}/${repo.toLowerCase()}/${slug}`;
+		const toKey = `${toLogin}/${repo.toLowerCase()}/${slug}`;
+		const record = this.data.apps[fromKey];
+		if (record === undefined || (toKey !== fromKey && this.data.apps[toKey] !== undefined)) {
+			return false;
+		}
+		if (toKey !== fromKey) {
+			delete this.data.apps[fromKey];
+			record.key = toKey;
+			record.login = toLogin;
+			this.data.apps[toKey] = record;
+			this.writeFile(this.data);
+		}
+		return true;
+	}
+
 	app(key: string): AppRecord | null {
 		this.refresh();
 		return this.data.apps[key] ?? null;

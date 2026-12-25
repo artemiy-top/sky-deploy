@@ -169,6 +169,36 @@ export function startServer(options: ServerOptions): RunningServer {
 			}
 			return json(200, store.apps.map((app) => ({ login: app.login, ...appView(app, config) })));
 		})
+		.all('/v1/admin/apps/transfer', async ({ request }) => {
+			const denied = adminAuth(request);
+			if (denied instanceof Response) {
+				return denied;
+			}
+			if (request.method !== 'POST') {
+				return methodNotAllowed(request.method, 'POST');
+			}
+			const raw: JsonValue = await request.json().catch(() => null);
+			const source = typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? raw : {};
+			const read = (key: string): string => {
+				const value = Object.entries(source).find(([name]) => name === key)?.[1];
+				return typeof value === 'string' ? value.trim() : '';
+			};
+			const login = read('login');
+			const repo = read('repo');
+			const slug = read('name');
+			const toLogin = read('toLogin');
+			if (login === '' || repo === '' || slug === '' || toLogin === '') {
+				return json(422, { error: 'invalid_request', message: 'Нужны поля login, repo, name, toLogin' });
+			}
+			if (store.student(toLogin) === null) {
+				return json(404, { error: 'not_found', message: `Студент ${toLogin} не найден` });
+			}
+			const fromKey = `${login}/${repo.toLowerCase()}/${slug}`;
+			const toKey = `${toLogin}/${repo.toLowerCase()}/${slug}`;
+			return store.transferApp(login, repo, slug, toLogin)
+				? json(200, { from: fromKey, to: toKey })
+				: json(409, { error: 'conflict', message: `Нет приложения ${fromKey} или ${toKey} уже занят` });
+		})
 		.all('/v1/admin/apps/ensure-postgres', async ({ request }) => {
 			const denied = adminAuth(request);
 			if (denied instanceof Response) {
