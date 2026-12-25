@@ -145,6 +145,20 @@ export function startServer(options: ServerOptions): RunningServer {
 				? json(200, { login, revokedAt })
 				: json(404, { error: 'not_found', message: `Студент ${login} не найден` });
 		})
+		.all('/v1/admin/students/:login/key', ({ params, request }) => {
+			const denied = adminAuth(request);
+			if (denied instanceof Response) {
+				return denied;
+			}
+			if (request.method !== 'POST') {
+				return methodNotAllowed(request.method, 'POST');
+			}
+			const login = decodeURIComponent(params.login);
+			const key = newKey();
+			return store.rotateStudentKey(login, hashKey(key))
+				? json(201, { login, key })
+				: json(404, { error: 'not_found', message: `Студент ${login} не найден` });
+		})
 		.all('/v1/admin/apps', ({ request }) => {
 			const denied = adminAuth(request);
 			if (denied instanceof Response) {

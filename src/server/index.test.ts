@@ -125,6 +125,26 @@ describe('gateway HTTP surface', () => {
 		expect((await admin('POST', '/v1/admin/students', { login: 'bob', name: '' })).status).toBe(422);
 	});
 
+	test('student key rotate: new key works, old key is rejected', async () => {
+		expect((await admin('GET', '/v1/admin/students/sample/key')).status).toBe(405);
+		expect((await admin('POST', '/v1/admin/students/nobody/key')).status).toBe(404);
+
+		const rotated = await admin('POST', '/v1/admin/students/sample/key');
+		expect(rotated.status).toBe(201);
+		const body = await rotated.json();
+		if (body === null || typeof body !== 'object' || Array.isArray(body) || typeof body.key !== 'string') {
+			throw new Error('expected {login, key}');
+		}
+		expect(body).toMatchObject({ login: 'sample' });
+		expect(body.key).toMatch(/^sky_[0-9a-f]{40}$/);
+		expect(body.key).not.toBe(studentKey);
+
+		expect((await fetch(`${origin}/v1/apps`, { headers: { Authorization: `Bearer ${body.key}` } })).status).toBe(200);
+		expect((await fetch(`${origin}/v1/apps`, { headers: { Authorization: `Bearer ${studentKey}` } })).status).toBe(401);
+		expect(readFileSync(stateFile, 'utf8')).not.toContain(body.key);
+		studentKey = body.key;
+	});
+
 	test('student key does not open admin routes and admin key does not open student routes', async () => {
 		const asStudent = await fetch(`${origin}/v1/admin/students`, {
 			method: 'POST',

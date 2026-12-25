@@ -199,6 +199,19 @@ export class Store {
 		return true;
 	}
 
+	/** Новый ключ студента; false, если логин неизвестен. Снимает revokedAt. */
+	rotateStudentKey(login: string, keyHash: string): boolean {
+		this.refresh();
+		const student = this.data.students.find((entry) => entry.login === login);
+		if (student === undefined) {
+			return false;
+		}
+		student.keyHash = keyHash;
+		delete student.revokedAt;
+		this.writeFile(this.data);
+		return true;
+	}
+
 	app(key: string): AppRecord | null {
 		this.refresh();
 		return this.data.apps[key] ?? null;
