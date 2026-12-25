@@ -90,7 +90,7 @@ export async function runDeploy(dependencies: DeployDeps): Promise<void> {
 			store.ensureApp(plan.key, { login: student.login, repo: plan.repo, slug: plan.slugName });
 
 			stage = 'coolify';
-			const patch = { docker_registry_image_tag: plan.sha, ports_exposes: String(port), domains: plan.url };
+			const patch = { docker_registry_image_name: plan.image, docker_registry_image_tag: plan.sha, ports_exposes: String(port), domains: plan.url };
 			let appUuid = store.app(plan.key)?.appUuid ?? null;
 			if (appUuid !== null) {
 				try {
